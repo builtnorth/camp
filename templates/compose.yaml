@@ -1,0 +1,108 @@
+# Local WordPress: nginx, PHP-FPM, MariaDB (or MySQL), Redis, Mailpit, phpMyAdmin.
+# Written by `camp new`; it's this site's own file now, so change it as you like.
+#
+# Settings come from .env, which Compose reads on its own. The first `camp up`
+# fills in its passwords and salts; after that, plain `docker compose` works too.
+#
+# URLs come from OrbStack domains (the dev.orbstack.* labels), with HTTPS. The
+# site, Mailpit and phpMyAdmin are also published on 127.0.0.1 only, for a
+# local proxy; give each site on one machine its own ports.
+#
+# PHP and the database are switchable without editing anything:
+#   PHP_VERSION=8.1 camp up                     PHP 7.4 to 8.5
+#   DB_TYPE=mysql DB_VERSION=8.4 camp up        MySQL instead of MariaDB
+# Each database engine keeps its own data, so switching back finds it unchanged.
+#
+# The site's name: names its containers and database volume on this machine.
+name: __NAME__
+
+services:
+  web:
+    image: ghcr.io/builtnorth/camp-nginx:1
+    depends_on: [php]
+    environment:
+      # The folder nginx serves, and WordPress core's URL path ("" = at the root).
+      WEBROOT: /var/www/html/__WEBDIR__
+      WP_CORE_PATH: "__CORE__"
+    volumes:
+      - ./__WEBDIR__:/var/www/html/__WEBDIR__:ro
+    labels:
+      dev.orbstack.domains: ${SITE_HOST:?set SITE_HOST in .env}
+      dev.orbstack.http-port: "80"
+    ports:
+      - "127.0.0.1:${WEB_PORT:-__WEB_PORT__}:80"
+    restart: "no"
+
+  php:
+    image: ghcr.io/builtnorth/camp-php:${PHP_VERSION:-8.4}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      mail:
+        condition: service_started
+    # Xdebug is switched with `camp xdebug on|off`. No XDEBUG_MODE here: it
+    # would override that switch.
+    volumes:
+      - ./:/var/www/html
+    restart: "no"
+
+  db:
+    image: ${DB_TYPE:-mariadb}:${DB_VERSION:-11.8}
+    # Both engines read the same MYSQL_* settings.
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:?set DB_NAME in .env}
+      MYSQL_USER: ${DB_USER:?set DB_USER in .env}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?run camp up once to fill in the passwords in .env}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?run camp up once to fill in the passwords in .env}
+    volumes:
+      - db-${DB_TYPE:-mariadb}:/var/lib/mysql
+    healthcheck:
+      # mariadb-admin in MariaDB, mysqladmin in MySQL.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" $$(command -v mariadb-admin || command -v mysqladmin) ping -h 127.0.0.1 -uroot --silent"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    restart: "no"
+
+  redis:
+    image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: "no"
+
+  mail:
+    image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    labels:
+      dev.orbstack.domains: mail.${SITE_HOST}
+      dev.orbstack.http-port: "8025"
+    ports:
+      - "127.0.0.1:${MAIL_PORT:-__MAIL_PORT__}:8025"
+    restart: "no"
+
+  pma:
+    image: phpmyadmin@sha256:64293e1f91d6509e9530d51059b1d45a31d3e4b38ead27cc9648b915b061ba2c
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PMA_HOST: db
+      # Logs straight in as the site's database user. Local only: its port is
+      # published on 127.0.0.1, and OrbStack domains resolve only on this Mac.
+      # Don't put it behind a proxy that other devices can reach.
+      PMA_USER: ${DB_USER}
+      PMA_PASSWORD: ${DB_PASSWORD}
+      UPLOAD_LIMIT: 256M
+    labels:
+      dev.orbstack.domains: pma.${SITE_HOST}
+      dev.orbstack.http-port: "80"
+    ports:
+      - "127.0.0.1:${PMA_PORT:-__PMA_PORT__}:80"
+    restart: "no"
+
+volumes:
+  db-mariadb:
+  db-mysql:

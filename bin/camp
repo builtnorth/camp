@@ -1,0 +1,497 @@
+#!/usr/bin/env bash
+#
+# Local WordPress on Docker Compose. Run it in a site's folder (or any folder inside it).
+#
+#   camp up                    start (fills in the passwords and salts in .env the first time)
+#   camp down                  export the database, then stop; the database is kept
+#   camp backup [--if-running] export the database to backups/db.sql.gz
+#   camp logs [service]        follow logs
+#   camp shell [command]       a shell (or one command) in the php container, as www-data
+#   camp wp <args...>          WP-CLI
+#   camp composer <args>       Composer
+#   camp xdebug [on|off]       switch Xdebug (off by default; no restart)
+#   camp import <dump> [--from <url>]  import a database and point it at this site
+#   camp new <name> [--source <git url | folder | composer:package | .>] [--host <hostname>]
+#                              create a site in ./<name> (plain WordPress without --source)
+#   camp update                update camp (and, in a site, its images)
+#
+# Hooks: a site can have executable files in .camp/hooks/ named post-new,
+# post-up and post-import; camp runs them after those steps. Extra secrets for
+# camp to fill in go in .camp/secrets, one name per line.
+#
+# Written for the bash 3.2 that macOS ships.
+
+set -euo pipefail
+
+fail() {
+	echo "camp: $*" >&2
+	exit 1
+}
+
+usage() {
+	sed -n '3,20p' "$script" | sed 's/^# \{0,1\}//'
+}
+
+# The real script, following the link the installer makes, so `camp update`
+# knows which checkout to pull.
+script="${BASH_SOURCE[0]}"
+while [ -L "$script" ]; do
+	target="$(readlink "$script")"
+	case "$target" in
+		/*) script="$target" ;;
+		*) script="$(cd "$(dirname "$script")" && pwd)/$target" ;;
+	esac
+done
+camp_dir="$(cd "$(dirname "$script")/.." && pwd)"
+
+# The site: the nearest folder, from here upward, with a compose.yaml.
+# Prints nothing (and returns 1) outside a site.
+site_root() {
+	local dir="$PWD"
+	while [ "$dir" != "/" ]; do
+		if [ -f "$dir/compose.yaml" ]; then
+			echo "$dir"
+			return 0
+		fi
+		dir="$(dirname "$dir")"
+	done
+	return 1
+}
+
+find_root() {
+	site_root || fail "no compose.yaml here or above; run camp in a site's folder"
+}
+
+compose() {
+	[ -f "$env_file" ] || fail "no .env; copy .env.example to .env and set SITE_HOST"
+	docker compose --project-directory "$root" -f "$root/compose.yaml" "$@"
+}
+
+random_hex() {
+	openssl rand -hex "$1"
+}
+
+# Secrets camp fills in: the database passwords and WordPress's 8 salts. A site
+# can name more, one per line, in .camp/secrets. A value that's set is never
+# replaced: the database passwords can't change once a site has data.
+db_secrets="DB_PASSWORD DB_ROOT_PASSWORD"
+wp_secrets="AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT"
+
+site_secrets() {
+	[ -f "$root/.camp/secrets" ] || return 0
+	grep -oE '^[A-Za-z_][A-Za-z0-9_]*' "$root/.camp/secrets" || true
+}
+
+# The value of KEY in .env, without quotes; empty when it's missing or blank.
+env_value() {
+	{ grep -E "^$1=" "$env_file" || true; } | tail -n 1 | cut -d '=' -f 2- | sed -e "s/^['\"]//" -e "s/['\"]$//"
+}
+
+# Whether KEY still needs a value: missing, blank, or a starter's placeholder
+# ("generateme", as in Bedrock's .env.example).
+env_unset() {
+	case "$(env_value "$1")" in "" | generateme) return 0 ;; *) return 1 ;; esac
+}
+
+# Sets KEY=value in .env, replacing its line when there is one, otherwise adding
+# it at the end. Values are passed through the environment, so any character
+# stays as it is.
+set_env_value() {
+	if grep -qE "^$1=" "$env_file"; then
+		K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"] }
+			index($0, k "=") == 1 { print k "=" v; next } { print }' "$env_file" > "$env_file.tmp"
+		cat "$env_file.tmp" > "$env_file" && rm -f "$env_file.tmp"
+	else
+		printf '%s=%s\n' "$1" "$2" >> "$env_file"
+	fi
+}
+
+# Fills in unset secrets in .env.
+ensure_secrets() {
+	local name filled=0
+	chmod 600 "$env_file"
+	for name in $db_secrets; do
+		if env_unset "$name" && db_volume_exists; then
+			fail "$name is blank in .env, but this site already has a database. Put the old value back, or remove the database volume to start fresh"
+		fi
+	done
+	for name in $db_secrets $wp_secrets $(site_secrets); do
+		if env_unset "$name"; then
+			set_env_value "$name" "$(random_hex 32)"
+			filled=1
+		fi
+	done
+	[ "$filled" = 1 ] && echo "camp: filled in the passwords and salts in .env"
+	return 0
+}
+
+# Runs the site's hook for an event, if it has one: an executable file
+# .camp/hooks/<event>, run on this Mac in the site's folder. It gets
+# CAMP_EVENT, CAMP_SITE_DIR and CAMP_SITE_NAME, and can call camp itself
+# (e.g. `camp wp ...`).
+run_hook() {
+	local hook="$root/.camp/hooks/$1"
+	[ -f "$hook" ] || return 0
+	[ -x "$hook" ] || fail ".camp/hooks/$1 isn't executable (chmod +x it)"
+	echo "camp: running the $1 hook"
+	(cd "$root" && CAMP_EVENT="$1" CAMP_SITE_DIR="$root" CAMP_SITE_NAME="$(site_name)" PATH="$(dirname "$script"):$PATH" "$hook") \
+		|| fail "the $1 hook failed"
+}
+
+# The site's name, from compose.yaml's `name:`.
+site_name() {
+	{ grep -E '^name:' "$root/compose.yaml" || true; } | head -n 1 | awk '{print $2}'
+}
+
+# Whether this site's database volume exists (the engine's own, see compose.yaml).
+db_volume_exists() {
+	local name engine
+	name="$(site_name)"
+	engine="${DB_TYPE:-mariadb}"
+	[ -n "$name" ] && docker volume inspect "${name}_db-${engine}" >/dev/null 2>&1
+}
+
+# Runs a command in the php container as www-data; a TTY only when there is one.
+php_exec() {
+	if [ -t 0 ] && [ -t 1 ]; then
+		compose exec -u www-data php "$@"
+	else
+		compose exec -T -u www-data php "$@"
+	fi
+}
+
+cmd_up() {
+	[ -f "$env_file" ] || fail "no .env; copy .env.example to .env and set SITE_HOST"
+	ensure_secrets
+	compose up -d --wait "$@"
+	local host
+	host="$(env_value SITE_HOST)"
+	echo "camp: site https://$host  mail https://mail.$host  phpMyAdmin https://pma.$host"
+	run_hook post-up
+}
+
+# Exports the database to backups/db.sql.gz (gitignored), for backups of this folder.
+# Written to a temporary file first, so a failed export never replaces a good one.
+cmd_backup() {
+	if [ "${1:-}" = "--if-running" ] && ! db_running; then
+		echo "camp: not running; backups/db.sql.gz is already current"
+		return
+	fi
+	umask 077
+	mkdir -p "$root/backups"
+	local out="$root/backups/db.sql.gz"
+	php_exec wp db export - --quiet | gzip > "$out.tmp" || {
+		rm -f "$out.tmp"
+		fail "database export failed; the previous backups/db.sql.gz is unchanged"
+	}
+	mv "$out.tmp" "$out"
+	echo "camp: database exported to backups/db.sql.gz"
+}
+
+db_running() {
+	[ -n "$(compose ps --status running -q db 2>/dev/null)" ]
+}
+
+# A stopped site's database can't change, so exporting on the way down keeps
+# backups/db.sql.gz current without starting the site again.
+cmd_down() {
+	if db_running; then
+		cmd_backup
+	fi
+	compose down
+}
+
+# Xdebug is installed but off. `on` switches step debugging on in trigger mode
+# (a session starts only when the IDE or browser extension asks), live, without
+# restarting the site: it writes an ini file and reloads PHP-FPM. Recreating the
+# container (camp up after a change, camp down) turns it off again.
+xdebug_ini=/usr/local/etc/php/conf.d/zzz-xdebug-switch.ini
+
+cmd_xdebug() {
+	case "${1:-}" in
+		on)
+			compose exec -T -u root php sh -c "printf 'xdebug.mode=debug\nxdebug.start_with_request=trigger\n' > $xdebug_ini && kill -USR2 1"
+			echo "camp: Xdebug on (port 9003; start a session from your IDE or the Xdebug browser extension)"
+			;;
+		off)
+			compose exec -T -u root php sh -c "rm -f $xdebug_ini && kill -USR2 1"
+			echo "camp: Xdebug off"
+			;;
+		"")
+			if compose exec -T php test -f "$xdebug_ini"; then echo "camp: Xdebug is on"; else echo "camp: Xdebug is off"; fi
+			;;
+		*) fail "usage: camp xdebug [on|off]" ;;
+	esac
+}
+
+# Updates camp itself; inside a site, also downloads the site's newer images
+# (the weekly rebuilds) and restarts the site on them if it's running.
+cmd_update() {
+	git -C "$camp_dir" pull --ff-only --quiet
+	echo "camp: camp is up to date ($(git -C "$camp_dir" log -1 --format=%h))"
+	root="$(site_root)" || return 0
+	env_file="$root/.env"
+	[ -f "$env_file" ] || return 0
+	local log
+	log="$(compose pull --quiet 2>&1)" || { echo "$log" >&2; fail "couldn't download the site's images"; }
+	if db_running; then
+		log="$(compose up -d --wait 2>&1)" || { echo "$log" >&2; fail "couldn't restart the site"; }
+		echo "camp: $(basename "$root") is on the newest images and running"
+	else
+		echo "camp: $(basename "$root") has the newest images; they're used on the next camp up"
+	fi
+}
+
+# Imports a database dump (.sql or .sql.gz) and points it at this machine:
+# exports the current database first, then replaces the dump's site URL
+# (read from the dump, or --from) with this site's WP_HOME.
+cmd_import() {
+	local file="" from="" prefix to stamp safe
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--from) from="${2:-}"; shift 2 ;;
+			--from=*) from="${1#--from=}"; shift ;;
+			-*) fail "usage: camp import <dump.sql[.gz]> [--from https://live-site.example]" ;;
+			*) file="$1"; shift ;;
+		esac
+	done
+	[ -n "$file" ] || fail "usage: camp import <dump.sql[.gz]> [--from https://live-site.example]"
+	[ -f "$file" ] || fail "no such file: $file"
+	db_running || fail "the site isn't running; run camp up first"
+
+	# A safety copy of what's there now.
+	umask 077
+	mkdir -p "$root/backups"
+	stamp="$(date +%Y%m%d-%H%M%S)"
+	safe="$root/backups/before-import-$stamp.sql.gz"
+	php_exec wp db export - --quiet | gzip > "$safe" || fail "couldn't export the current database; nothing was imported"
+	echo "camp: current database saved to backups/$(basename "$safe")"
+
+	# A dump that fails halfway would leave a broken database: put the safety
+	# copy back before giving up.
+	if ! case "$file" in
+		*.gz) gzip -dc "$file" | php_exec wp db import - --quiet ;;
+		*) php_exec wp db import - --quiet < "$file" ;;
+	esac; then
+		echo "camp: the import failed; putting the previous database back" >&2
+		gzip -dc "$safe" | php_exec wp db import - --quiet || fail "couldn't put the previous database back; restore backups/$(basename "$safe") by hand"
+		fail "import failed; the site is as it was before"
+	fi
+	echo "camp: imported $(basename "$file")"
+
+	prefix="$(php_exec wp db prefix | tr -d '\r')"
+	if [ -z "$from" ]; then
+		from="$(php_exec wp db query "SELECT option_value FROM ${prefix}options WHERE option_name = 'home'" --skip-column-names | tr -d '\r')"
+	fi
+	to="$(php_exec wp eval 'echo WP_HOME;' | tr -d '\r')"
+	from="${from%/}"
+	if [ -z "$from" ]; then
+		echo "camp: no site URL found in the dump; pass --from to replace it"
+	elif [ "$from" = "$to" ]; then
+		echo "camp: the dump already uses $to"
+	else
+		# Both http:// and https:// forms of the old address become this site's URL.
+		local host="${from#*://}" url
+		for url in "https://$host" "http://$host"; do
+			php_exec wp search-replace "$url" "$to" --all-tables --skip-columns=guid --quiet
+		done
+		echo "camp: replaced $from with $to"
+	fi
+	php_exec wp cache flush --quiet >/dev/null 2>&1 || true
+	php_exec wp rewrite flush --quiet >/dev/null 2>&1 || true
+	run_hook post-import
+	echo "camp: done; $to"
+}
+
+# Creates a new site: camp writes the environment (compose.yaml and .env); the
+# code comes from a source:
+#
+#   camp new mysite                                  plain WordPress
+#   camp new mysite --source <git url>               clone a starter (your own git access)
+#   camp new mysite --source <folder>                copy a starter folder
+#   camp new mysite --source composer:<package>      e.g. composer:roots/bedrock
+#   camp new --source .                              this folder, as it is
+#
+# A source that brings its own compose.yaml keeps it (camp sets its name and
+# ports); otherwise camp writes one for the code's layout. Then camp starts the
+# site, runs composer install if there's a composer.json, installs WordPress
+# and runs the source's post-new hook (.camp/hooks/post-new).
+templates="$camp_dir/templates"
+
+cmd_new() {
+	local name="" source="" host="" dir here=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--source) source="${2:-}"; shift 2 ;;
+			--source=*) source="${1#--source=}"; shift ;;
+			--host) host="${2:-}"; shift 2 ;;
+			--host=*) host="${1#--host=}"; shift ;;
+			-*) new_usage ;;
+			*) name="$1"; shift ;;
+		esac
+	done
+
+	if [ "$source" = "." ]; then
+		here=1
+		dir="$PWD"
+		name="${name:-$(basename "$dir" | tr '[:upper:]_ .' '[:lower:]---' | tr -cd 'a-z0-9-')}"
+	else
+		[ -n "$name" ] || new_usage
+		dir="$PWD/$name"
+		[ -e "$dir" ] && fail "$dir already exists"
+	fi
+	case "$name" in
+		"" | *[!a-z0-9-]* | -*) fail "the site name must be lowercase letters, digits and dashes: '$name'" ;;
+	esac
+	host="${host:-$name.orb.local}"
+	docker volume inspect "${name}_db-mariadb" >/dev/null 2>&1 \
+		&& fail "a database for '$name' already exists on this machine (volume ${name}_db-mariadb); pick another name"
+
+	# The code.
+	case "$source" in
+		"" | composer:*) mkdir -p "$dir" ;;
+		.) : ;;
+		*://* | git@* | *.git)
+			git clone --quiet "$source" "$dir" || fail "couldn't clone $source"
+			rm -rf "$dir/.git"
+			;;
+		*)
+			[ -d "$source" ] || fail "no such folder or git URL: $source"
+			mkdir -p "$dir"
+			(cd "$source" && tar --exclude=.git --exclude=.env --exclude=vendor --exclude=node_modules -cf - .) | (cd "$dir" && tar -xf -)
+			;;
+	esac
+	case "$source" in
+		composer:*)
+			local package="${source#composer:}"
+			echo "camp: creating $package"
+			docker run --rm -v "$dir:/var/www/html" -e COMPOSER_ALLOW_SUPERUSER=1 "ghcr.io/builtnorth/camp-php:8.4" \
+				sh -c "composer create-project --no-interaction --quiet '$package' /tmp/project && cp -a /tmp/project/. /var/www/html/" \
+				|| fail "composer create-project $package failed"
+			;;
+	esac
+
+	root="$dir"
+	env_file="$dir/.env"
+	local plain=0 webdir core ports
+	ports="$(free_ports "$(dirname "$dir")")"
+
+	# The environment.
+	if [ -f "$dir/compose.yaml" ]; then
+		# The starter brings its own: give it this site's name and ports.
+		set_compose_name_and_ports "$dir/compose.yaml" "$name" $ports
+	else
+		if [ -f "$dir/web/wp/wp-settings.php" ] || [ -d "$dir/web/app" ]; then
+			webdir=web; core=/wp
+		elif [ -f "$dir/public/app/wp-settings.php" ]; then
+			webdir=public; core=/app
+		elif [ -n "$source" ] && [ -f "$dir/wp-settings.php" ]; then
+			fail "this code has WordPress at its top level; camp needs it in public/ (or web/ for Bedrock)"
+		else
+			webdir=public; core=""; plain=1
+		fi
+		set -- $ports
+		sed -e "s#__NAME__#$name#" -e "s#__WEBDIR__#$webdir#g" -e "s#__CORE__#$core#" \
+			-e "s#__WEB_PORT__#$1#" -e "s#__MAIL_PORT__#$2#" -e "s#__PMA_PORT__#$3#" \
+			"$templates/compose.yaml" > "$dir/compose.yaml"
+	fi
+	if [ "$plain" = 1 ]; then
+		[ -f "$dir/wp-config.php" ] || cp "$templates/wp-config.php" "$dir/wp-config.php"
+		[ -f "$dir/wp-cli.yml" ] || cp "$templates/wp-cli.yml" "$dir/wp-cli.yml"
+		[ -f "$dir/.gitignore" ] || cp "$templates/gitignore" "$dir/.gitignore"
+		[ -f "$dir/.env.example" ] || cp "$templates/env.example" "$dir/.env.example"
+	fi
+	if [ ! -f "$env_file" ]; then
+		[ -f "$dir/.env.example" ] || cp "$templates/env.example" "$dir/.env.example"
+		(umask 077; cp "$dir/.env.example" "$env_file")
+		# A fresh site: this machine's host and a new database (the passwords are
+		# filled in by camp up).
+		set_env_value SITE_HOST "$host"
+		# WP_HOME follows SITE_HOST only if SITE_HOST comes first in the file
+		# (as in camp's own .env.example); .env is read top to bottom.
+		if awk '/^SITE_HOST=/ { s = NR } /^WP_HOME=/ { w = NR } END { exit !(s && w && s < w) }' "$env_file"; then
+			set_env_value WP_HOME 'https://${SITE_HOST}'
+		else
+			set_env_value WP_HOME "https://$host"
+		fi
+		set_env_value DB_HOST db
+		set_env_value DB_NAME wordpress
+		set_env_value DB_USER wordpress
+		set_env_value DB_PASSWORD ""
+		set_env_value DB_ROOT_PASSWORD ""
+	fi
+	[ "$here" = 1 ] || (cd "$dir" && git init --quiet -b main)
+	echo "camp: created $dir"
+
+	(cd "$dir" && "$script" up) || fail "the site didn't start"
+	[ -f "$dir/composer.json" ] && [ ! -d "$dir/vendor" ] && php_exec composer install --no-interaction --quiet
+	if [ "$plain" = 1 ] && [ ! -f "$dir/public/wp-settings.php" ]; then
+		php_exec wp core download --quiet
+	fi
+
+	local password=""
+	if ! php_exec wp core is-installed >/dev/null 2>&1; then
+		password="$(random_hex 12)"
+		php_exec wp core install --url="https://$host" --title="$name" \
+			--admin_user=admin --admin_password="$password" --admin_email="admin@$host" --skip-email --quiet
+	fi
+
+	run_hook post-new
+
+	echo
+	echo "camp: $name is ready at https://$host"
+	[ -n "$password" ] && echo "  admin: https://$host/wp-admin/   user admin   password $password"
+	return 0
+}
+
+new_usage() {
+	fail "usage: camp new <name> [--source <git url | folder | composer:package>] [--host <hostname>]
+       camp new --source .   (this folder, as it is)"
+}
+
+# Three free ports in a row from 8090: not in use on this Mac, and not the
+# defaults of other sites in the same folder.
+free_ports() {
+	local used port
+	used="$( { lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null || true; } | awk 'NR > 1 { sub(/.*:/, "", $9); print $9 }';
+		cat "$1"/*/compose.yaml 2>/dev/null | { grep -oE '_PORT:-[0-9]+' || true; } | cut -d- -f2 )"
+	port=8090
+	while echo "$used" | grep -qxE "$port|$((port + 1))|$((port + 2))"; do
+		port=$((port + 3))
+	done
+	echo "$port $((port + 1)) $((port + 2))"
+}
+
+set_compose_name_and_ports() {
+	sed -i '' -E -e "s/^name: .*/name: $2/" \
+		-e "s/WEB_PORT:-[0-9]+/WEB_PORT:-$3/" -e "s/MAIL_PORT:-[0-9]+/MAIL_PORT:-$4/" -e "s/PMA_PORT:-[0-9]+/PMA_PORT:-$5/" \
+		"$1"
+}
+
+command="${1:-}"
+[ $# -gt 0 ] && shift
+
+case "$command" in
+	update) cmd_update; exit ;;
+	new) cmd_new "$@"; exit ;;
+	"" | help | -h | --help) usage; exit ;;
+esac
+
+root="$(find_root)"
+env_file="$root/.env"
+
+case "$command" in
+	up) cmd_up "$@" ;;
+	down) cmd_down ;;
+	backup) cmd_backup "$@" ;;
+	logs) compose logs -f "$@" ;;
+	shell) if [ $# -gt 0 ]; then php_exec bash -c "$*"; else php_exec bash; fi ;;
+	wp) php_exec wp "$@" ;;
+	composer) php_exec composer "$@" ;;
+	xdebug) cmd_xdebug "$@" ;;
+	import) cmd_import "$@" ;;
+	*)
+		usage
+		exit 1
+		;;
+esac
