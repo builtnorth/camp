@@ -243,8 +243,11 @@ cmd_xdebug() {
 # Updates camp itself; inside a site, also downloads the site's newer images
 # (the weekly rebuilds) and restarts the site on them if it's running.
 cmd_update() {
-	git -C "$camp_dir" pull --ff-only --quiet
-	echo "camp: camp is up to date ($(git -C "$camp_dir" log -1 --format=%h))"
+	if git -C "$camp_dir" pull --ff-only --quiet; then
+		echo "camp: camp is up to date ($(git -C "$camp_dir" log -1 --format=%h))"
+	else
+		echo "camp: couldn't update camp itself (see above); carrying on with the site" >&2
+	fi
 	root="$(site_root)" || return 0
 	env_file="$root/.env"
 	[ -f "$env_file" ] || return 0
