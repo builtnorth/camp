@@ -34,8 +34,11 @@ camp new --source .                                   # this folder, already set
 Then camp:
 
 1. Keeps the source's own `compose.yaml` if it has one, giving it this site's name and three free ports.
-   Otherwise writes one for the code's layout: plain WordPress (core in `public/`), Bedrock (`web/`,
-   core in `/wp`), or core in `public/app`.
+   Otherwise writes one for the code's layout, found from where WordPress is: the standard layout
+   (WordPress at the top of the folder, as a plain site from `camp new` gets), Bedrock (`web/`, core in
+   `/wp`), core in a subfolder such as `public/app`, and so on. For code whose WordPress Composer
+   installs later, camp reads `wordpress-install-dir` from `composer.json`. Anything else:
+   `--webroot <folder>` (what nginx serves) and `--core <url path>` (empty when core is in that folder).
 2. Writes `.env` from the source's `.env.example` (or camp's), with the hostname `mysite.orb.local`
    (`--host` to change it) and a new database.
 3. Starts the site, fills in the passwords and salts, runs `composer install` if there's a
@@ -126,6 +129,10 @@ The official nginx image with a WordPress config (`nginx/default.conf.template`)
 |---|---|---|
 | `WEBROOT` | the folder nginx serves | `/var/www/html/public` |
 | `WP_CORE_PATH` | WordPress core's URL path; `/wp-admin` and `/wp-login.php` redirect there | `/app` (`/wp` for Bedrock, empty for core at the web root) |
+
+When the site folder is itself the web root, nginx refuses to serve the project files next to
+WordPress: `.env` and other dotfiles, `compose.yaml`, `composer.json`/`.lock`, `wp-cli.yml`,
+`package.json`, `backups/`, `vendor/`, `node_modules/`, and `.sql`/`.log` files.
 
 PHP is expected at `php:9000`. HTTPS is handled in front of nginx (OrbStack, or a local proxy), so nginx
 serves plain HTTP and tells PHP the request was HTTPS.

@@ -12,7 +12,8 @@
 #   camp xdebug [on|off]       switch Xdebug (off by default; no restart)
 #   camp import <dump> [--from <url>]  import a database and point it at this site
 #   camp new <name> [--source <git url | folder | composer:package | .>] [--host <hostname>]
-#                              create a site in ./<name> (plain WordPress without --source)
+#                              create a site in ./<name> (plain WordPress without --source;
+#                              --webroot / --core for a layout camp can't detect)
 #   camp update                update camp (and, in a site, its images)
 #
 # Hooks: a site can have executable files in .camp/hooks/ named post-new,
@@ -29,7 +30,7 @@ fail() {
 }
 
 usage() {
-	sed -n '3,20p' "$script" | sed 's/^# \{0,1\}//'
+	sed -n '3,21p' "$script" | sed 's/^# \{0,1\}//'
 }
 
 # The real script, following the link the installer makes, so `camp update`
@@ -320,12 +321,17 @@ templates="$camp_dir/templates"
 
 cmd_new() {
 	local name="" source="" host="" dir here=0
+	opt_webroot="" opt_core=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--source) source="${2:-}"; shift 2 ;;
 			--source=*) source="${1#--source=}"; shift ;;
 			--host) host="${2:-}"; shift 2 ;;
 			--host=*) host="${1#--host=}"; shift ;;
+			--webroot) opt_webroot="${2:-}"; shift 2 ;;
+			--webroot=*) opt_webroot="${1#--webroot=}"; shift ;;
+			--core) opt_core="${2:-}"; shift 2 ;;
+			--core=*) opt_core="${1#--core=}"; shift ;;
 			-*) new_usage ;;
 			*) name="$1"; shift ;;
 		esac
@@ -373,33 +379,36 @@ cmd_new() {
 
 	root="$dir"
 	env_file="$dir/.env"
-	local plain=0 webdir core ports
+	local plain=0 layout webdir core ports
 	ports="$(free_ports "$(dirname "$dir")")"
 
 	# The environment.
 	if [ -f "$dir/compose.yaml" ]; then
-		# The starter brings its own: give it this site's name and ports.
+		# The source brings its own: give it this site's name and ports.
 		set_compose_name_and_ports "$dir/compose.yaml" "$name" $ports
 	else
-		if [ -f "$dir/web/wp/wp-settings.php" ] || [ -d "$dir/web/app" ]; then
-			webdir=web; core=/wp
-		elif [ -f "$dir/public/app/wp-settings.php" ]; then
-			webdir=public; core=/app
-		elif [ -n "$source" ] && [ -f "$dir/wp-settings.php" ]; then
-			fail "this code has WordPress at its top level; camp needs it in public/ (or web/ for Bedrock)"
+		if [ -n "$opt_webroot$opt_core" ]; then
+			layout="${opt_webroot:-.} ${opt_core:-}"
+		elif [ -z "$source" ]; then
+			layout=". "; plain=1
 		else
-			webdir=public; core=""; plain=1
+			layout="$(detect_layout "$dir")" \
+				|| fail "couldn't find WordPress in this code; tell camp where it is with --webroot <folder> (the folder nginx serves) and --core <url path> (empty if core is in that folder)"
 		fi
+		webdir="${layout%% *}"
+		core="${layout#* }"
+		local webroot="/var/www/html" websrc="."
+		if [ "$webdir" != "." ]; then webroot="/var/www/html/$webdir"; websrc="./$webdir"; fi
+		echo "camp: web root $websrc, WordPress core at ${core:-/}"
 		set -- $ports
-		sed -e "s#__NAME__#$name#" -e "s#__WEBDIR__#$webdir#g" -e "s#__CORE__#$core#" \
+		sed -e "s#__NAME__#$name#" -e "s#__WEBROOT__#$webroot#g" -e "s#__WEBSRC__#$websrc#" -e "s#__CORE__#$core#" \
 			-e "s#__WEB_PORT__#$1#" -e "s#__MAIL_PORT__#$2#" -e "s#__PMA_PORT__#$3#" \
 			"$templates/compose.yaml" > "$dir/compose.yaml"
 	fi
 	if [ "$plain" = 1 ]; then
-		[ -f "$dir/wp-config.php" ] || cp "$templates/wp-config.php" "$dir/wp-config.php"
-		[ -f "$dir/wp-cli.yml" ] || cp "$templates/wp-cli.yml" "$dir/wp-cli.yml"
-		[ -f "$dir/.gitignore" ] || cp "$templates/gitignore" "$dir/.gitignore"
-		[ -f "$dir/.env.example" ] || cp "$templates/env.example" "$dir/.env.example"
+		cp "$templates/wp-config.php" "$dir/wp-config.php"
+		cp "$templates/gitignore" "$dir/.gitignore"
+		cp "$templates/env.example" "$dir/.env.example"
 	fi
 	if [ ! -f "$env_file" ]; then
 		[ -f "$dir/.env.example" ] || cp "$templates/env.example" "$dir/.env.example"
@@ -425,7 +434,7 @@ cmd_new() {
 
 	(cd "$dir" && "$script" up) || fail "the site didn't start"
 	[ -f "$dir/composer.json" ] && [ ! -d "$dir/vendor" ] && php_exec composer install --no-interaction --quiet
-	if [ "$plain" = 1 ] && [ ! -f "$dir/public/wp-settings.php" ]; then
+	if [ "$plain" = 1 ] && [ ! -f "$dir/wp-settings.php" ]; then
 		php_exec wp core download --quiet
 	fi
 
@@ -446,7 +455,42 @@ cmd_new() {
 
 new_usage() {
 	fail "usage: camp new <name> [--source <git url | folder | composer:package>] [--host <hostname>]
+                [--webroot <folder>] [--core <url path>]
        camp new --source .   (this folder, as it is)"
+}
+
+# Where WordPress is in a site's code, as "<web root folder> <core URL path>":
+# ". " for the standard layout (core at the top), "web /wp" for Bedrock, and so
+# on. Looks for wp-settings.php (outside vendor/ and node_modules/), then for
+# composer.json's wordpress-install-dir (code whose core Composer installs later).
+detect_layout() {
+	local found dir rel
+	found="$(cd "$1" && find . -maxdepth 4 -name wp-settings.php -not -path '*/vendor/*' -not -path '*/node_modules/*' 2>/dev/null | awk '{ print length, $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)"
+	if [ -n "$found" ]; then
+		rel="$(dirname "$found")"; rel="${rel#./}"; rel="${rel#.}"
+	elif [ -f "$1/composer.json" ]; then
+		rel="$(grep -oE '"wordpress-install-dir"[[:space:]]*:[[:space:]]*"[^"]+"' "$1/composer.json" | head -n 1 | sed -E 's/.*"([^"]+)"$/\1/')"
+		[ -n "$rel" ] || return 1
+	else
+		return 1
+	fi
+	rel="${rel%/}"
+	case "$rel" in
+		"") echo ". " ;;
+		*/*)
+			# Core in a subfolder of the web root, e.g. web/wp or public/app.
+			dir="${rel%%/*}"
+			echo "$dir /${rel#*/}"
+			;;
+		*)
+			# One folder: it's the web root unless wp-content sits next to it.
+			if [ -d "$1/wp-content" ] || [ -d "$1/content" ]; then
+				echo ". /$rel"
+			else
+				echo "$rel "
+			fi
+			;;
+	esac
 }
 
 # Three free ports in a row from 8090: not in use on this Mac, and not the

@@ -2,8 +2,8 @@
 /**
  * WordPress settings for a plain WordPress site made by `camp new`.
  *
- * Every value comes from .env (next to this file, outside the web root), so
- * nothing secret is in here and the file can be committed. Core is in public/.
+ * Every value comes from .env (next to this file; nginx never serves it), so
+ * nothing secret is in here and the file can be committed.
  */
 
 /**
@@ -67,6 +67,6 @@ if ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && 'https' === $_SERVER['HTTP_X
 unset( $camp_env, $camp_key );
 
 if ( ! defined( 'ABSPATH' ) ) {
-	define( 'ABSPATH', __DIR__ . '/public/' );
+	define( 'ABSPATH', __DIR__ . '/' );
 }
 require_once ABSPATH . 'wp-settings.php';

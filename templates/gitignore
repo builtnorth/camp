@@ -1,16 +1,21 @@
 # Local settings and secrets
 .env
 
-# WordPress core and runtime files (a plain WordPress site from `camp new`)
-/public/wp-admin/
-/public/wp-includes/
-/public/*.php
-/public/*.html
-/public/*.txt
-/public/wp-content/uploads/
-/public/wp-content/upgrade/
-/public/wp-content/cache/
-/public/wp-content/debug.log
+# WordPress core (downloaded by `camp new`; `camp wp core download` brings it back)
+/wp-admin/
+/wp-includes/
+/index.php
+/license.txt
+/readme.html
+/xmlrpc.php
+/wp-*.php
+!/wp-config.php
+
+# WordPress runtime files
+/wp-content/uploads/
+/wp-content/upgrade/
+/wp-content/cache/
+/wp-content/debug.log
 
 # Database exports made by camp backup / down / import
 /backups/

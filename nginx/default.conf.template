@@ -32,10 +32,17 @@ server {
 	# /docker-entrypoint.d/40-camp-core-redirects.sh; empty for core at the root.
 	include /etc/nginx/camp/core-redirects.conf;
 
-	# Hidden files (.env, .git, .htaccess), except .well-known.
+	# Hidden files (.env, .git, .camp, .htaccess), except .well-known.
 	location ~ /\.(?!well-known/) {
 		deny all;
 	}
+
+	# Project files that sit next to WordPress when the site folder itself is
+	# the web root: never served.
+	location ~* ^/(compose|docker-compose)\.ya?ml$ { deny all; }
+	location ~* ^/(composer\.(json|lock)|wp-cli\.(local\.)?yml|package(-lock)?\.json|phpcs\.xml(\.dist)?|README\.md)$ { deny all; }
+	location ~* ^/(backups|vendor|node_modules|wp-config)/ { deny all; }
+	location ~* \.(sql|sql\.gz|log)$ { deny all; }
 
 	# Never run PHP from uploads.
 	location ~* ^/wp-content/uploads/.*\.php$ {

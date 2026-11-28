@@ -22,10 +22,10 @@ services:
     depends_on: [php]
     environment:
       # The folder nginx serves, and WordPress core's URL path ("" = at the root).
-      WEBROOT: /var/www/html/__WEBDIR__
+      WEBROOT: __WEBROOT__
       WP_CORE_PATH: "__CORE__"
     volumes:
-      - ./__WEBDIR__:/var/www/html/__WEBDIR__:ro
+      - __WEBSRC__:__WEBROOT__:ro
     labels:
       dev.orbstack.domains: ${SITE_HOST:?set SITE_HOST in .env}
       dev.orbstack.http-port: "80"
