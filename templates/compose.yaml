@@ -24,6 +24,8 @@ services:
       # The folder nginx serves, and WordPress core's URL path ("" = at the root).
       WEBROOT: __WEBROOT__
       WP_CORE_PATH: "__CORE__"
+      # off when the site is plain http://localhost (no OrbStack); see .env.
+      SITE_HTTPS: ${SITE_HTTPS:-on}
     volumes:
       - __WEBSRC__:__WEBROOT__:ro
     labels:

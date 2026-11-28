@@ -139,6 +139,16 @@ run_hook() {
 		|| fail "the $1 hook failed"
 }
 
+# Whether Docker here is OrbStack (which gives sites https://<name>.orb.local).
+# CAMP_ORBSTACK=1 or 0 overrides the check.
+orbstack_running() {
+	case "${CAMP_ORBSTACK:-}" in
+		1) return 0 ;;
+		0) return 1 ;;
+	esac
+	docker info --format '{{.OperatingSystem}}' 2>/dev/null | grep -q '^OrbStack'
+}
+
 # The site's name, from compose.yaml's `name:`.
 site_name() {
 	{ grep -E '^name:' "$root/compose.yaml" || true; } | head -n 1 | awk '{print $2}'
@@ -167,7 +177,12 @@ cmd_up() {
 	compose up -d --wait "$@"
 	local host
 	host="$(env_value SITE_HOST)"
-	echo "camp: site https://$host  mail https://mail.$host  phpMyAdmin https://pma.$host"
+	if [ "$(env_value SITE_HTTPS)" = off ]; then
+		# Plain http on localhost ports (no OrbStack hostnames).
+		echo "camp: site http://$host  mail http://$(compose port mail 8025 2>/dev/null | sed 's/^0\.0\.0\.0/localhost/; s/^127\.0\.0\.1/localhost/')  phpMyAdmin http://$(compose port pma 80 2>/dev/null | sed 's/^0\.0\.0\.0/localhost/; s/^127\.0\.0\.1/localhost/')"
+	else
+		echo "camp: site https://$host  mail https://mail.$host  phpMyAdmin https://pma.$host"
+	fi
 	run_hook post-up
 }
 
@@ -349,7 +364,6 @@ cmd_new() {
 	case "$name" in
 		"" | *[!a-z0-9-]* | -*) fail "the site name must be lowercase letters, digits and dashes: '$name'" ;;
 	esac
-	host="${host:-$name.orb.local}"
 	docker volume inspect "${name}_db-mariadb" >/dev/null 2>&1 \
 		&& fail "a database for '$name' already exists on this machine (volume ${name}_db-mariadb); pick another name"
 
@@ -364,7 +378,7 @@ cmd_new() {
 		*)
 			[ -d "$source" ] || fail "no such folder or git URL: $source"
 			mkdir -p "$dir"
-			(cd "$source" && tar --exclude=.git --exclude=.env --exclude=vendor --exclude=node_modules -cf - .) | (cd "$dir" && tar -xf -)
+			(cd "$source" && tar --exclude=.git --exclude=.env --exclude=vendor --exclude=node_modules --exclude=backups -cf - .) | (cd "$dir" && tar -xf -)
 			;;
 	esac
 	case "$source" in
@@ -379,8 +393,17 @@ cmd_new() {
 
 	root="$dir"
 	env_file="$dir/.env"
-	local plain=0 layout webdir core ports
+	local plain=0 layout webdir core ports scheme=https https=on
 	ports="$(free_ports "$(dirname "$dir")")"
+	# With OrbStack: https://<name>.orb.local. Without it (Docker Desktop,
+	# Colima, …): plain http://localhost:<port>.
+	if [ -z "$host" ]; then
+		if orbstack_running; then
+			host="$name.orb.local"
+		else
+			host="localhost:${ports%% *}"; scheme=http; https=off
+		fi
+	fi
 
 	# The environment.
 	if [ -f "$dir/compose.yaml" ]; then
@@ -418,11 +441,12 @@ cmd_new() {
 		set_env_value SITE_HOST "$host"
 		# WP_HOME follows SITE_HOST only if SITE_HOST comes first in the file
 		# (as in camp's own .env.example); .env is read top to bottom.
-		if awk '/^SITE_HOST=/ { s = NR } /^WP_HOME=/ { w = NR } END { exit !(s && w && s < w) }' "$env_file"; then
+		if [ "$scheme" = https ] && awk '/^SITE_HOST=/ { s = NR } /^WP_HOME=/ { w = NR } END { exit !(s && w && s < w) }' "$env_file"; then
 			set_env_value WP_HOME 'https://${SITE_HOST}'
 		else
-			set_env_value WP_HOME "https://$host"
+			set_env_value WP_HOME "$scheme://$host"
 		fi
+		[ "$https" = off ] && set_env_value SITE_HTTPS off
 		set_env_value DB_HOST db
 		set_env_value DB_NAME wordpress
 		set_env_value DB_USER wordpress
@@ -441,15 +465,15 @@ cmd_new() {
 	local password=""
 	if ! php_exec wp core is-installed >/dev/null 2>&1; then
 		password="$(random_hex 12)"
-		php_exec wp core install --url="https://$host" --title="$name" \
-			--admin_user=admin --admin_password="$password" --admin_email="admin@$host" --skip-email --quiet
+		php_exec wp core install --url="$scheme://$host" --title="$name" \
+			--admin_user=admin --admin_password="$password" --admin_email=admin@example.com --skip-email --quiet
 	fi
 
 	run_hook post-new
 
 	echo
-	echo "camp: $name is ready at https://$host"
-	[ -n "$password" ] && echo "  admin: https://$host/wp-admin/   user admin   password $password"
+	echo "camp: $name is ready at $scheme://$host"
+	[ -n "$password" ] && echo "  admin: $scheme://$host/wp-admin/   user admin   password $password"
 	return 0
 }
 

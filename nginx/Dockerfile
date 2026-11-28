@@ -6,12 +6,15 @@
 #   WEBROOT        the folder nginx serves       default /var/www/html/public
 #   WP_CORE_PATH   WordPress core's URL path      default /app
 #                  (/wp for Bedrock, empty for core at the web root)
+#   SITE_HTTPS     tell PHP the request was HTTPS default on
+#                  (off for plain http://localhost, without OrbStack)
 #
 # PHP-FPM is expected at php:9000, as in camp's compose.yaml.
 FROM nginx:stable
 
 ENV WEBROOT=/var/www/html/public \
-	WP_CORE_PATH=/app
+	WP_CORE_PATH=/app \
+	SITE_HTTPS=on
 
 # The official image fills in templates/*.template at start-up and runs the
 # scripts in /docker-entrypoint.d/ before nginx starts.

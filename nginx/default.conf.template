@@ -1,7 +1,7 @@
 # WordPress. The official nginx image fills in ${WEBROOT} when the container
 # starts (see the Dockerfile for the settings and their defaults).
 # HTTPS is handled in front of this server (OrbStack or a local proxy), so nginx
-# speaks plain HTTP and tells PHP the request was HTTPS (fastcgi_param below).
+# speaks plain HTTP and tells PHP whether the request was HTTPS (SITE_HTTPS).
 
 upstream php {
 	server php:9000;
@@ -70,8 +70,9 @@ server {
 		include fastcgi_params;
 		fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
 		fastcgi_param PATH_INFO $fastcgi_path_info;
-		fastcgi_param HTTPS on;
-		fastcgi_param HTTP_X_FORWARDED_PROTO https;
+		# HTTPS on (the default, behind OrbStack or a local proxy) or off (plain
+		# http://localhost); written at start-up from SITE_HTTPS.
+		include /etc/nginx/camp/https.conf;
 		fastcgi_pass php;
 		fastcgi_buffers 16 16k;
 		fastcgi_buffer_size 32k;

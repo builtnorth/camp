@@ -7,8 +7,10 @@ back: the site's `compose.yaml` is an ordinary file in the site, and plain `dock
 
 ## Install
 
-Needs [OrbStack](https://orbstack.dev) (it provides Docker) and git (`xcode-select --install`). Then,
-once per Mac:
+Needs Docker and git (`xcode-select --install`). [OrbStack](https://orbstack.dev) is recommended:
+it gives every site an HTTPS hostname (`https://mysite.orb.local`, with `mail.` and `pma.` next to
+it). Docker Desktop, Colima and the like work too; sites are then plain `http://localhost:<port>`.
+camp checks which one is running when it creates a site. Then, once per Mac:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/builtnorth/camp/main/install.sh | sh
@@ -39,8 +41,10 @@ Then camp:
    `/wp`), core in a subfolder such as `public/app`, and so on. For code whose WordPress Composer
    installs later, camp reads `wordpress-install-dir` from `composer.json`. Anything else:
    `--webroot <folder>` (what nginx serves) and `--core <url path>` (empty when core is in that folder).
-2. Writes `.env` from the source's `.env.example` (or camp's), with the hostname `mysite.orb.local`
-   (`--host` to change it) and a new database.
+2. Writes `.env` from the source's `.env.example` (or camp's), with the site's address and a new
+   database. With OrbStack the address is `https://mysite.orb.local`; without it,
+   `http://localhost:<port>` (and `SITE_HTTPS=off`). `--host` sets a hostname of your own, and
+   `CAMP_ORBSTACK=1` or `0` overrides the check.
 3. Starts the site, fills in the passwords and salts, runs `composer install` if there's a
    `composer.json`, downloads WordPress for a plain site, and installs it.
 4. Runs the source's `post-new` hook, if it has one (see Hooks).
@@ -129,6 +133,7 @@ The official nginx image with a WordPress config (`nginx/default.conf.template`)
 |---|---|---|
 | `WEBROOT` | the folder nginx serves | `/var/www/html/public` |
 | `WP_CORE_PATH` | WordPress core's URL path; `/wp-admin` and `/wp-login.php` redirect there | `/app` (`/wp` for Bedrock, empty for core at the web root) |
+| `SITE_HTTPS` | whether PHP is told the request was HTTPS: `on` behind OrbStack or a local HTTPS proxy, `off` for plain `http://localhost` | `on` |
 
 When the site folder is itself the web root, nginx refuses to serve the project files next to
 WordPress: `.env` and other dotfiles, `compose.yaml`, `composer.json`/`.lock`, `wp-cli.yml`,
