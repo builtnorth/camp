@@ -309,12 +309,15 @@ cmd_import() {
 	elif [ "$from" = "$to" ]; then
 		echo "camp: the dump already uses $to"
 	else
-		# Both http:// and https:// forms of the old address become this site's URL.
+		# Both http:// and https:// forms of the old host become this site's URL.
+		# Only the host: the home URL can carry a path (core in /app, say) that
+		# the site's other links don't share.
 		local host="${from#*://}" url
+		host="${host%%/*}"
 		for url in "https://$host" "http://$host"; do
 			php_exec wp search-replace "$url" "$to" --all-tables --skip-columns=guid --quiet
 		done
-		echo "camp: replaced $from with $to"
+		echo "camp: replaced https://$host (and http://) with $to"
 	fi
 	php_exec wp cache flush --quiet >/dev/null 2>&1 || true
 	php_exec wp rewrite flush --quiet >/dev/null 2>&1 || true
