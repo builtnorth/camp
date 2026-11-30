@@ -89,9 +89,9 @@ env_value() {
 }
 
 # Whether KEY still needs a value: missing, blank, or a starter's placeholder
-# ("generateme", as in Bedrock's .env.example).
+# ("generateme" in Bedrock's .env.example, "generate" in Basecamp's).
 env_unset() {
-	case "$(env_value "$1")" in "" | generateme) return 0 ;; *) return 1 ;; esac
+	case "$(env_value "$1")" in "" | generateme | generate) return 0 ;; *) return 1 ;; esac
 }
 
 # Sets KEY=value in .env, replacing its line when there is one, otherwise adding
