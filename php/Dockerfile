@@ -80,6 +80,10 @@ RUN set -eux; \
 # WP-CLI and Composer run as www-data and need somewhere to cache.
 ENV HOME=/tmp COMPOSER_HOME=/tmp/composer
 
+# Marks a camp dev container, so local-only code can check getenv('CAMP')
+# (as code once checked Lando's LANDO). Never set on a real server.
+ENV CAMP=1
+
 WORKDIR /var/www/html
 
 LABEL org.opencontainers.image.source="https://github.com/builtnorth/camp"
