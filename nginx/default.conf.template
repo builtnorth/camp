@@ -49,6 +49,12 @@ server {
 		deny all;
 	}
 
+	# Private plugin storage that relies on .htaccess, which nginx ignores
+	# (Kitaris keeps secrets and backups here).
+	location ^~ /wp-content/kitaris-storage/ {
+		deny all;
+	}
+
 	location = /favicon.ico {
 		log_not_found off;
 		access_log off;
