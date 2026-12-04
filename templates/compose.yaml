@@ -1,19 +1,5 @@
-# Local WordPress: nginx, PHP-FPM, MariaDB (or MySQL), Redis, Mailpit, phpMyAdmin.
-# Written by `camp new`; it's this site's own file now, so change it as you like.
-#
-# Settings come from .env, which Compose reads on its own. The first `camp up`
-# fills in its passwords and salts; after that, plain `docker compose` works too.
-#
-# URLs come from OrbStack domains (the dev.orbstack.* labels), with HTTPS. The
-# site, Mailpit and phpMyAdmin are also published on 127.0.0.1 only, for a
-# local proxy; give each site on one machine its own ports.
-#
-# PHP and the database are switchable without editing anything:
-#   PHP_VERSION=8.1 camp up                     PHP 7.4 to 8.5
-#   DB_TYPE=mysql DB_VERSION=8.4 camp up        MySQL instead of MariaDB
-# Each database engine keeps its own data, so switching back finds it unchanged.
-#
-# The site's name: names its containers and database volume on this machine.
+# Local WordPress, written by `camp new`; this site's own file, change it as you like.
+# Settings live in .env. How it all works: https://github.com/builtnorth/camp
 name: __NAME__
 
 services:
@@ -21,10 +7,8 @@ services:
     image: ghcr.io/builtnorth/camp-nginx:1
     depends_on: [php]
     environment:
-      # The folder nginx serves, and WordPress core's URL path ("" = at the root).
       WEBROOT: __WEBROOT__
       WP_CORE_PATH: "__CORE__"
-      # off when the site is plain http://localhost (no OrbStack); see .env.
       SITE_HTTPS: ${SITE_HTTPS:-on}
     volumes:
       - __WEBSRC__:__WEBROOT__:ro
@@ -33,7 +17,6 @@ services:
       dev.orbstack.http-port: "80"
     ports:
       - "127.0.0.1:${WEB_PORT:-__WEB_PORT__}:80"
-    restart: "no"
 
   php:
     image: ghcr.io/builtnorth/camp-php:${PHP_VERSION:-8.4}
@@ -44,15 +27,11 @@ services:
         condition: service_started
       mail:
         condition: service_started
-    # Xdebug is switched with `camp xdebug on|off`. No XDEBUG_MODE here: it
-    # would override that switch.
     volumes:
       - ./:/var/www/html
-    restart: "no"
 
   db:
     image: ${DB_TYPE:-mariadb}:${DB_VERSION:-11.8}
-    # Both engines read the same MYSQL_* settings.
     environment:
       MYSQL_DATABASE: ${DB_NAME:?set DB_NAME in .env}
       MYSQL_USER: ${DB_USER:?set DB_USER in .env}
@@ -61,17 +40,14 @@ services:
     volumes:
       - db-${DB_TYPE:-mariadb}:/var/lib/mysql
     healthcheck:
-      # mariadb-admin in MariaDB, mysqladmin in MySQL.
       test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" $$(command -v mariadb-admin || command -v mysqladmin) ping -h 127.0.0.1 -uroot --silent"]
       interval: 3s
       timeout: 5s
       retries: 40
-    restart: "no"
 
   redis:
     image: redis:8-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
-    restart: "no"
 
   mail:
     image: axllent/mailpit:v1
@@ -83,7 +59,6 @@ services:
       dev.orbstack.http-port: "8025"
     ports:
       - "127.0.0.1:${MAIL_PORT:-__MAIL_PORT__}:8025"
-    restart: "no"
 
   pma:
     image: phpmyadmin:5.2
@@ -92,9 +67,7 @@ services:
         condition: service_healthy
     environment:
       PMA_HOST: db
-      # Logs straight in as the site's database user. Local only: its port is
-      # published on 127.0.0.1, and OrbStack domains resolve only on this Mac.
-      # Don't put it behind a proxy that other devices can reach.
+      # Logs straight in: keep it on 127.0.0.1, never behind a proxy others can reach.
       PMA_USER: ${DB_USER}
       PMA_PASSWORD: ${DB_PASSWORD}
       UPLOAD_LIMIT: 256M
@@ -103,7 +76,6 @@ services:
       dev.orbstack.http-port: "80"
     ports:
       - "127.0.0.1:${PMA_PORT:-__PMA_PORT__}:80"
-    restart: "no"
 
 volumes:
   db-mariadb:
