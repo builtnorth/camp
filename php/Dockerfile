@@ -13,8 +13,8 @@ ARG PHP_VERSION
 # Tool versions, bumped monthly by a PR from .github/workflows/bump-tools.yml
 # (which also writes WP-CLI's published .sha512 into WP_CLI_SHA512). By hand:
 # .github/scripts/bump-tools.sh, or edit and keep the checksum in step.
-ARG WP_CLI_VERSION=2.12.0
-ARG WP_CLI_SHA512=be928f6b8ca1e8dfb9d2f4b75a13aa4aee0896f8a9a0a1c45cd5d2c98605e6172e6d014dda2e27f88c98befc16c040cbb2bd1bfa121510ea5cdf5f6a30fe8832
+ARG WP_CLI_VERSION=3.0.1
+ARG WP_CLI_SHA512=1483f4d6e463633adf961044b8dee3d231e74a5b44351cc37705ae42d48314262bd8f026218347211fab8b515d270f678d9665b97359de90c050403c70b6b66d
 ARG XDEBUG_VERSION=3.5.3
 ARG PHPREDIS_VERSION=6.3.0
 ARG IMAGICK_VERSION=3.8.1
