@@ -152,8 +152,12 @@ serves plain HTTP and tells PHP the request was HTTPS.
 - **A site's images** all use tags that move with new releases (`camp-php:8.4`, `redis:8-alpine`,
   `axllent/mailpit:v1`, `phpmyadmin:5.2`, …), so `camp update` in a site picks up the latest of
   each. Nothing in a site's `compose.yaml` needs bumping by hand.
-- **Tool versions** (WP-CLI, Xdebug, Redis, Imagick) are set at the top of `php/Dockerfile` and bumped by
-  hand. A WP-CLI bump also needs its new `.sha512` in `WP_CLI_SHA512`; the build fails until it matches.
+- **Tool versions** (WP-CLI, Xdebug, Redis, Imagick) are set at the top of `php/Dockerfile`. A monthly
+  workflow (`.github/workflows/bump-tools.yml`) bumps them to their latest stable releases, writes
+  WP-CLI's published `.sha512` into `WP_CLI_SHA512`, test-builds PHP 8.4 and opens a PR. It uses only
+  the workflow's own token. Opening PRs needs Settings → Actions → General → "Allow GitHub Actions to
+  create and approve pull requests"; without it, the bumps arrive as an issue. To bump by hand, run
+  `.github/scripts/bump-tools.sh`.
 
 Base images are the official images on Docker Hub (`php`, `composer`, `nginx`). The build doesn't log in:
 GitHub's hosted runners aren't subject to Docker Hub's pull limit for public images

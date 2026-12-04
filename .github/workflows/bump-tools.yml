@@ -1,0 +1,96 @@
+# Monthly (and by hand): bumps the tool versions in php/Dockerfile (WP-CLI,
+# Xdebug, phpredis, Imagick) to their latest stable releases, test-builds one
+# PHP version, and opens a PR with the bumps. Nothing new, nothing happens.
+#
+# Uses only the workflow's own GITHUB_TOKEN: no app, no stored secret. PRs that
+# token opens don't start other workflows, so the normal PR build won't run on
+# this PR; that's why it test-builds here first. Merging starts the normal
+# build and publish. Opening PRs needs Settings > Actions > General > "Allow
+# GitHub Actions to create and approve pull requests"; without it, the bumps
+# arrive as an issue instead.
+name: bump-tools
+
+on:
+  schedule:
+    - cron: "0 7 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-tools
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Bump tool versions
+        id: bump
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          .github/scripts/bump-tools.sh > "$RUNNER_TEMP/bumps.txt"
+          cat "$RUNNER_TEMP/bumps.txt"
+          if [ -s "$RUNNER_TEMP/bumps.txt" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.bump.outputs.changed == 'true'
+
+      - name: Test build (PHP 8.4, not published)
+        if: steps.bump.outputs.changed == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: php
+          platforms: linux/amd64
+          build-args: PHP_VERSION=8.4
+          pull: true
+          push: false
+          cache-from: type=gha,scope=php-8.4
+
+      - name: Open or update the PR
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="chore(php): bump tool versions"
+          {
+            echo "Latest stable releases, test-built on PHP 8.4:"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/bumps.txt"
+            echo
+            echo "Merging starts the normal build and publish for every PHP version."
+            echo "Check the release notes before merging a major version."
+          } > "$RUNNER_TEMP/body.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C bump-tools
+          git commit -q -F - php/Dockerfile <<EOF
+          $title
+
+          $(cat "$RUNNER_TEMP/bumps.txt")
+          EOF
+          git push -f origin bump-tools
+
+          if gh pr view bump-tools --json state -q .state 2>/dev/null | grep -qx OPEN; then
+            gh pr edit bump-tools --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh pr create --head bump-tools --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
+            # PR creation blocked: leave the branch and say so in an issue.
+            existing="$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')"
+            echo "Couldn't open a PR (Actions may not be allowed to). The bumps are on the \`bump-tools\` branch." >> "$RUNNER_TEMP/body.md"
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --body-file "$RUNNER_TEMP/body.md"
+            else
+              gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"
+            fi
+          fi

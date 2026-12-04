@@ -1,7 +1,8 @@
 # Dependabot (built into GitHub): one PR a month bumping the GitHub Actions used
 # by the build, including their commit pins. The Dockerfiles' base images
 # aren't tracked: they're picked by PHP version and rebuilt weekly anyway. Tool
-# versions in php/Dockerfile (WP-CLI, Xdebug, Redis, Imagick) are bumped by hand.
+# versions in php/Dockerfile (WP-CLI, Xdebug, Redis, Imagick) get their own PR
+# from .github/workflows/bump-tools.yml; Dependabot can't read them.
 version: 2
 updates:
   - package-ecosystem: github-actions
