@@ -69,12 +69,12 @@ services:
     restart: "no"
 
   redis:
-    image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    image: redis:8-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: "no"
 
   mail:
-    image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    image: axllent/mailpit:v1
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"
@@ -86,7 +86,7 @@ services:
     restart: "no"
 
   pma:
-    image: phpmyadmin@sha256:64293e1f91d6509e9530d51059b1d45a31d3e4b38ead27cc9648b915b061ba2c
+    image: phpmyadmin:5.2
     depends_on:
       db:
         condition: service_healthy

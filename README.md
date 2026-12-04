@@ -149,6 +149,9 @@ serves plain HTTP and tells PHP the request was HTTPS.
   official base images get in. Pull requests build without publishing. Docs-only changes don't build.
   For a change that shouldn't rebuild (comments, say), put `[skip ci]` in the commit message body.
 - **Dependabot** opens a monthly PR bumping the GitHub Actions used by the build.
+- **A site's images** all use tags that move with new releases (`camp-php:8.4`, `redis:8-alpine`,
+  `axllent/mailpit:v1`, `phpmyadmin:5.2`, …), so `camp update` in a site picks up the latest of
+  each. Nothing in a site's `compose.yaml` needs bumping by hand.
 - **Tool versions** (WP-CLI, Xdebug, Redis, Imagick) are set at the top of `php/Dockerfile` and bumped by
   hand. A WP-CLI bump also needs its new `.sha512` in `WP_CLI_SHA512`; the build fails until it matches.
 
