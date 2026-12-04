@@ -1,13 +1,13 @@
 # Monthly (and by hand): bumps the tool versions in php/Dockerfile (WP-CLI,
 # Xdebug, phpredis, Imagick) to their latest stable releases, test-builds one
-# PHP version, and opens a PR with the bumps. Nothing new, nothing happens.
+# PHP version, and pushes the bumps to the bump-tools branch. Nothing new,
+# nothing happens.
 #
-# Uses only the workflow's own GITHUB_TOKEN: no app, no stored secret. PRs that
-# token opens don't start other workflows, so the normal PR build won't run on
-# this PR; that's why it test-builds here first. Merging starts the normal
-# build and publish. Opening PRs needs Settings > Actions > General > "Allow
-# GitHub Actions to create and approve pull requests"; without it, the bumps
-# arrive as an issue instead.
+# Uses only the workflow's own GITHUB_TOKEN: no app, no stored secret. Actions
+# isn't allowed to open PRs in builtnorth (on purpose: that setting would also
+# let workflows approve them), so it opens an issue with a link to open the PR
+# yourself. That PR runs the normal PR build; merging builds and publishes. If
+# Actions is ever allowed to open PRs, it opens the PR itself instead.
 name: bump-tools
 
 on:
@@ -87,7 +87,10 @@ jobs:
           elif ! gh pr create --head bump-tools --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
             # PR creation blocked: leave the branch and say so in an issue.
             existing="$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')"
-            echo "Couldn't open a PR (Actions may not be allowed to). The bumps are on the \`bump-tools\` branch." >> "$RUNNER_TEMP/body.md"
+            {
+              echo "The bumps are on the \`bump-tools\` branch. Actions isn't allowed to open PRs here,"
+              echo "so open it yourself: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...bump-tools?expand=1"
+            } >> "$RUNNER_TEMP/body.md"
             if [ -n "$existing" ]; then
               gh issue edit "$existing" --body-file "$RUNNER_TEMP/body.md"
             else
