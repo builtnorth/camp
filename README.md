@@ -73,7 +73,7 @@ plain `docker compose`. camp only shortens the commands.
 ### Switching PHP or the database
 
 ```sh
-PHP_VERSION=8.1 camp up                  # PHP 7.4, 8.0, 8.1, 8.2, 8.3, 8.4 or 8.5
+PHP_VERSION=8.1 camp up                  # PHP 8.1, 8.2, 8.3, 8.4 or 8.5
 DB_TYPE=mysql DB_VERSION=8.4 camp up     # MySQL instead of MariaDB
 camp up                                  # back to the site's defaults (in compose.yaml)
 ```
@@ -102,7 +102,7 @@ placeholder) as unset.
 
 | Image | What it is |
 |---|---|
-| `ghcr.io/builtnorth/camp-php:<version>` | PHP-FPM, one tag per PHP version: `7.4`, `8.0`, `8.1`, `8.2`, `8.3`, `8.4`, `8.5` |
+| `ghcr.io/builtnorth/camp-php:<version>` | PHP-FPM, one tag per PHP version: `8.1`, `8.2`, `8.3`, `8.4`, `8.5` |
 | `ghcr.io/builtnorth/camp-nginx:1` | nginx with a WordPress config |
 
 Both are public and built for Apple Silicon and Intel.
@@ -170,6 +170,4 @@ Edit the files in `php/` or `nginx/` and push to `main`. Sites pick up the new i
 docker build -t camp-php:8.4-local --build-arg PHP_VERSION=8.4 php
 ```
 
-Older PHP versions: 7.4 uses Xdebug 3.1 (the last release for it). 7.4 and 8.0 are on Debian 11, whose
-packages now come from archive.debian.org. These versions are for testing only; PHP itself no longer
-supports them.
+PHP 8.1 is the oldest version camp builds.

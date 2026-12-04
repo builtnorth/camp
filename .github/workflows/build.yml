@@ -1,5 +1,5 @@
 # Builds and publishes the images to ghcr.io:
-#   ghcr.io/builtnorth/camp-php:<PHP version>   (7.4 … 8.5)
+#   ghcr.io/builtnorth/camp-php:<PHP version>   (8.1 … 8.5)
 #   ghcr.io/builtnorth/camp-nginx:1
 #
 # Runs when the images' files change on main, weekly (so security fixes in the
@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ["7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"]
+        php: ["8.1", "8.2", "8.3", "8.4", "8.5"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
